@@ -14,6 +14,7 @@
 //   Int Function PonerCamaraLibre(Float afX, Float afY, Float afZ, Float afCabeceo, Float afRumbo) global native   (v9)
 //   String Function LeerPortapapeles() global native   (v10, pegar1, ver más abajo)
 //   Int Function CaballoCamaraLibre(Int aiActivo) global native   (v11, caballo1, ver más abajo)
+// v13 (medidor1): el registro apunta cuánto tarda cada cara y si su textura se puede liberar (ver Medidor).
 // v7 (ajustes1): al arrancar, fija algunos ajustes de otros mods con lo que manda el servidor (AesAjustes.ini).
 // asCapas: "tipo|argb|ruta;tipo|argb|ruta;..." (argb en decimal, con o sin signo).
 // Devuelve: 2 pintada ahora, 1 ya estaba pintada con esas capas, 0 su cabeza aún no está (reintentar),
@@ -59,7 +60,7 @@ using namespace std::literals;
 
 namespace
 {
-	constexpr std::int32_t kVersion = 12;
+	constexpr std::int32_t kVersion = 13;
 
 	// Address Library (AE). Mismas que Skyrim Together (y SkyMP para ApplyMasksToRenderTargets / BSRenderManager).
 	constexpr REL::ID kCrearTextura{ 70717 };       // NiRenderedTexture* (BSFixedString&)
@@ -81,6 +82,28 @@ namespace
 		std::string capas;
 		RE::NiTexture* textura{ nullptr };  // solo para comparar, no se usa como puntero
 	};
+
+	// medidor1 · Lo que cuesta pintar caras, para el registro. «ms» es el tiempo que el juego está parado fabricando la
+	// cara (incluye leer las capas del disco), no lo que tarde después la gráfica. Se usa con g_m cogido.
+	// Referencias (cuántos sitios sujetan la textura): recién creada debe tener 0 y, ya puesta en la cara, 1. Con más,
+	// el juego no la liberaría al irse el jugador y cada cara dejaría ocupada su memoria (512 x 512 x 4 = 1 MB).
+	struct Medidor
+	{
+		std::uint32_t pintadas{ 0 };
+		std::uint32_t repintadas{ 0 };  // jugador que ya se había pintado antes
+		std::uint32_t lentas{ 0 };      // más de 4 ms
+		std::uint32_t fallos{ 0 };
+		std::uint32_t conRefs{ 0 };     // texturas con referencias de más
+		double total{ 0.0 };
+		double maximo{ 0.0 };
+	};
+	Medidor g_medidor;
+	constexpr std::uint32_t kResumenCada = 25;
+
+	double MsDesde(std::chrono::steady_clock::time_point a_t0)
+	{
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a_t0).count();
+	}
 
 	std::mutex g_m;
 	std::unordered_map<RE::FormID, Pintada> g_pintadas;
@@ -136,7 +159,8 @@ namespace
 		return static_cast<RE::BSLightingShaderMaterialFacegen*>(sombreado->material);
 	}
 
-	RE::NiTexture* Fabricar(const std::vector<Capa>& a_capas)
+	// a_refsTextura y a_refsBuffer: referencias recién creados, para el medidor.
+	RE::NiPointer<RE::NiTexture> Fabricar(const std::vector<Capa>& a_capas, std::uint32_t& a_refsTextura, std::uint32_t& a_refsBuffer)
 	{
 		using CrearTextura_t = RE::NiTexture*(RE::BSFixedString&);
 		using CrearBuffer_t = void*(void*, std::uint32_t, std::uint32_t);
@@ -147,14 +171,18 @@ namespace
 		REL::Relocation<void*> renderManager{ kRenderManager };
 
 		RE::BSFixedString nombre{ "" };
-		auto textura = crearTextura(nombre);
-		if (!textura)
+		auto creada = crearTextura(nombre);
+		if (!creada)
 			return nullptr;
+		a_refsTextura = creada->GetRefCount();
+		// medidor1: sujeta desde el principio, así se libera sola si falla el búfer.
+		RE::NiPointer<RE::NiTexture> textura{ creada };
 		auto buffer = crearBuffer(renderManager.get(), kLado, kLado);
 		if (!buffer) {
 			return nullptr;
 		}
-		*reinterpret_cast<void**>(reinterpret_cast<std::uintptr_t>(textura) + kOffsetBuffer) = buffer;
+		a_refsBuffer = static_cast<RE::NiRefObject*>(buffer)->GetRefCount();
+		*reinterpret_cast<void**>(reinterpret_cast<std::uintptr_t>(creada) + kOffsetBuffer) = buffer;
 
 		RE::BSTArray<RE::TintMask*> capas;
 		std::vector<RE::TESTexture*> texturas;
@@ -184,7 +212,7 @@ namespace
 			texturas.push_back(t);
 		}
 
-		aplicarCapas(capas, textura);
+		aplicarCapas(capas, creada);
 
 		for (auto m : capas)
 			RE::free(m);
@@ -216,16 +244,37 @@ namespace
 		if (it != g_pintadas.end() && it->second.capas == texto && it->second.textura == actual && actual)
 			return 1;
 
-		auto textura = Fabricar(capas);
+		std::uint32_t refsTextura = 0, refsBuffer = 0;
+		const auto t0 = std::chrono::steady_clock::now();
+		auto textura = Fabricar(capas, refsTextura, refsBuffer);
+		const double ms = MsDesde(t0);
 		if (!textura) {
+			++g_medidor.fallos;
 			SKSE::log::warn("{:08X}: no se pudo crear la textura", id);
 			return -4;
 		}
 		// tintTexture es NiPointer<NiSourceTexture> en CommonLib; el motor solo necesita una NiTexture.
-		reinterpret_cast<RE::NiPointer<RE::NiTexture>&>(material->tintTexture) = RE::NiPointer<RE::NiTexture>(textura);
-		g_pintadas[id] = Pintada{ texto, textura };
-		SKSE::log::info("{:08X} «{}»: cara pintada con {} capas (material {})", id, a_actor->GetDisplayFullName(),
-			capas.size(), static_cast<void*>(material));
+		reinterpret_cast<RE::NiPointer<RE::NiTexture>&>(material->tintTexture) = textura;
+		auto* puesta = textura.get();
+		textura.reset();  // desde aquí solo la sujeta la cara
+		const auto refsPuesta = puesta->GetRefCount();
+
+		auto& md = g_medidor;
+		++md.pintadas;
+		if (it != g_pintadas.end())
+			++md.repintadas;
+		if (ms > 4.0)
+			++md.lentas;
+		if (refsPuesta > 1)
+			++md.conRefs;
+		md.total += ms;
+		md.maximo = std::max(md.maximo, ms);
+		g_pintadas[id] = Pintada{ texto, puesta };
+		SKSE::log::info("{:08X} «{}»: cara pintada con {} capas en {:.2f} ms (referencias: creada {}, búfer {}, puesta {})", id,
+			a_actor->GetDisplayFullName(), capas.size(), ms, refsTextura, refsBuffer, refsPuesta);
+		if (md.pintadas % kResumenCada == 0)
+			SKSE::log::info("medidor: {} caras ({} repintadas), media {:.2f} ms, máximo {:.2f} ms, {} de más de 4 ms, {} fallos, {} con referencias de más",
+				md.pintadas, md.repintadas, md.total / md.pintadas, md.maximo, md.lentas, md.fallos, md.conRefs);
 		return 2;
 	}
 
@@ -807,7 +856,7 @@ namespace
 }
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 12, 0, 0, 0 },
+	.Version = REL::Version{ 13, 0, 0, 0 },
 	.Name = "AesCaras"sv,
 	.Author = "Aestherius"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,

@@ -15,5 +15,7 @@ v8 (rama dev): `GirarJugador` (el creador gira al personaje sin el tirón de Set
 `PonerCamaraLibre` (encuadres del creador). v10: `LeerPortapapeles` (pegar en el creador). Para añadir una nativa al
 .pex: `python3 papyrus/anadir_nativa.py papyrus/AesCaras.pex Nombre TipoDevuelto param:Tipo ...`.
 
+v13 (medidor1): el registro apunta los milisegundos de cada cara, un resumen cada 25 y si la textura se libera.
+
 Instalación (modpack): `Data/SKSE/Plugins/AesCaras.dll` y `Data/Scripts/AesCaras.pex`. Necesita Address Library
 for SKSE Plugins (ya la usa SkyrimPlatform). El registro sale en `Documentos/My Games/Skyrim Special Edition/SKSE/AesCaras.log`.
