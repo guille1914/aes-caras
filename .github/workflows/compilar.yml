@@ -79,3 +79,15 @@ jobs:
           gh release delete dev --yes --cleanup-tag 2>$null
           $global:LASTEXITCODE = 0
           gh release create dev AesCaras.zip --prerelease --target ${{ github.sha }} --title "AesCaras (DEV)" --notes "Prueba de la rama dev: ${{ github.sha }}."
+
+      # aescarasHuella1 · Versión fija para DEV: al poner la etiqueta «dev-vN» se publica como «pre-release» y no cambia más.
+      # aescaras_bajar.sh la baja por su etiqueta y comprueba el sha256 que sale aquí.
+      - name: Publicar versión fija para DEV (etiqueta dev-vN)
+        if: startsWith(github.ref, 'refs/tags/dev-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path salida/* -DestinationPath AesCaras.zip -Force
+          $huella = (Get-FileHash AesCaras.zip -Algorithm SHA256).Hash.ToLower()
+          gh release create ${{ github.ref_name }} AesCaras.zip --prerelease --title "AesCaras ${{ github.ref_name }}" --notes "Compilado de ${{ github.sha }}. sha256 de AesCaras.zip: $huella"
