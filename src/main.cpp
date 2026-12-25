@@ -15,12 +15,15 @@
 //   String Function LeerPortapapeles() global native   (v10, pegar1, ver más abajo)
 //   Int Function CaballoCamaraLibre(Int aiActivo) global native   (v11, caballo1, ver más abajo)
 // v13 (medidor1): el registro apunta cuánto tarda cada cara y si su textura se puede liberar (ver Medidor).
+// v14 (carasMotor1): CarasDelMotor y PrepararCara, en carasMotor.cpp (la cara la fabrica el propio juego).
 // v7 (ajustes1): al arrancar, fija algunos ajustes de otros mods con lo que manda el servidor (AesAjustes.ini).
 // asCapas: "tipo|argb|ruta;tipo|argb|ruta;..." (argb en decimal, con o sin signo).
 // Devuelve: 2 pintada ahora, 1 ya estaba pintada con esas capas, 0 su cabeza aún no está (reintentar),
 //          -1 actor nulo, -2 sin capas válidas, -3 su cabeza no usa el sombreado de cara, -4 no se pudo crear la textura.
 
 #include <chrono>
+#include "carasMotor.h"
+
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 
@@ -60,7 +63,7 @@ using namespace std::literals;
 
 namespace
 {
-	constexpr std::int32_t kVersion = 13;
+	constexpr std::int32_t kVersion = 14;
 
 	// Address Library (AE). Mismas que Skyrim Together (y SkyMP para ApplyMasksToRenderTargets / BSRenderManager).
 	constexpr REL::ID kCrearTextura{ 70717 };       // NiRenderedTexture* (BSFixedString&)
@@ -159,8 +162,8 @@ namespace
 		return static_cast<RE::BSLightingShaderMaterialFacegen*>(sombreado->material);
 	}
 
-	// a_refsTextura y a_refsBuffer: referencias recién creados, para el medidor.
-	RE::NiPointer<RE::NiTexture> Fabricar(const std::vector<Capa>& a_capas, std::uint32_t& a_refsTextura, std::uint32_t& a_refsBuffer)
+	// a_refsTextura: referencias recién creada, para el medidor.
+	RE::NiPointer<RE::NiTexture> Fabricar(const std::vector<Capa>& a_capas, std::uint32_t& a_refsTextura)
 	{
 		using CrearTextura_t = RE::NiTexture*(RE::BSFixedString&);
 		using CrearBuffer_t = void*(void*, std::uint32_t, std::uint32_t);
@@ -181,7 +184,6 @@ namespace
 		if (!buffer) {
 			return nullptr;
 		}
-		a_refsBuffer = static_cast<RE::NiRefObject*>(buffer)->GetRefCount();
 		*reinterpret_cast<void**>(reinterpret_cast<std::uintptr_t>(creada) + kOffsetBuffer) = buffer;
 
 		RE::BSTArray<RE::TintMask*> capas;
@@ -244,9 +246,9 @@ namespace
 		if (it != g_pintadas.end() && it->second.capas == texto && it->second.textura == actual && actual)
 			return 1;
 
-		std::uint32_t refsTextura = 0, refsBuffer = 0;
+		std::uint32_t refsTextura = 0;
 		const auto t0 = std::chrono::steady_clock::now();
-		auto textura = Fabricar(capas, refsTextura, refsBuffer);
+		auto textura = Fabricar(capas, refsTextura);
 		const double ms = MsDesde(t0);
 		if (!textura) {
 			++g_medidor.fallos;
@@ -270,8 +272,8 @@ namespace
 		md.total += ms;
 		md.maximo = std::max(md.maximo, ms);
 		g_pintadas[id] = Pintada{ texto, puesta };
-		SKSE::log::info("{:08X} «{}»: cara pintada con {} capas en {:.2f} ms (referencias: creada {}, búfer {}, puesta {})", id,
-			a_actor->GetDisplayFullName(), capas.size(), ms, refsTextura, refsBuffer, refsPuesta);
+		SKSE::log::info("{:08X} «{}»: cara pintada con {} capas en {:.2f} ms (referencias: creada {}, puesta {})", id,
+			a_actor->GetDisplayFullName(), capas.size(), ms, refsTextura, refsPuesta);
 		if (md.pintadas % kResumenCada == 0)
 			SKSE::log::info("medidor: {} caras ({} repintadas), media {:.2f} ms, máximo {:.2f} ms, {} de más de 4 ms, {} fallos, {} con referencias de más",
 				md.pintadas, md.repintadas, md.total / md.pintadas, md.maximo, md.lentas, md.fallos, md.conRefs);
@@ -668,6 +670,7 @@ namespace
 		a_vm->RegisterFunction("PonerCamaraLibre"sv, "AesCaras"sv, PonerCamaraLibre);
 		a_vm->RegisterFunction("LeerPortapapeles"sv, "AesCaras"sv, LeerPortapapeles);  // pegar1
 		a_vm->RegisterFunction("CaballoCamaraLibre"sv, "AesCaras"sv, CaballoCamaraLibre);  // caballo1
+		carasMotor1::Registrar(a_vm);
 		SKSE::log::info("funciones registradas");
 		return true;
 	}
@@ -856,7 +859,7 @@ namespace
 }
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 13, 0, 0, 0 },
+	.Version = REL::Version{ 14, 0, 0, 0 },
 	.Name = "AesCaras"sv,
 	.Author = "Aestherius"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,

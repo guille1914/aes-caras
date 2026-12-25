@@ -17,5 +17,7 @@ v8 (rama dev): `GirarJugador` (el creador gira al personaje sin el tirón de Set
 
 v13 (medidor1): el registro apunta los milisegundos de cada cara, un resumen cada 25 y si la textura se libera.
 
+v14 (carasMotor1): `CarasDelMotor` y `PrepararCara`, para que la cara la fabrique el propio juego. Apagado si nadie lo enciende.
+
 Instalación (modpack): `Data/SKSE/Plugins/AesCaras.dll` y `Data/Scripts/AesCaras.pex`. Necesita Address Library
 for SKSE Plugins (ya la usa SkyrimPlatform). El registro sale en `Documentos/My Games/Skyrim Special Edition/SKSE/AesCaras.log`.

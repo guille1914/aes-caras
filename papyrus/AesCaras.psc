@@ -30,3 +30,9 @@ String Function LeerPortapapeles() global native
 ; v11 (caballo1): a caballo, cámara libre (el ratón solo mueve la cámara; el caballo con W/S/A/D). 1 encender, 0 apagar.
 ; Devuelve la versión del plugin.
 Int Function CaballoCamaraLibre(Int aiActivo) global native
+
+; v14 (carasMotor1): que la cara de los demás la fabrique el propio juego. CarasDelMotor: 1 encender, 0 apagar, otro consultar;
+; devuelve 1 encendido, 0 apagado, -1 sin ajuste. PrepararCara: pone los tintes en la ficha antes de que aparezca; devuelve
+; cuántos ha puesto, negativo = error (ver src/carasMotor.cpp).
+Int Function CarasDelMotor(Int aiModo) global native
+Int Function PrepararCara(ActorBase akFicha, String asCapas, Int aiAnadir) global native
